@@ -179,8 +179,10 @@ class Manga {
 
     jsRun("appClearMangaList", "");
 
-    mangaDir.listSync().forEach((manga) async {
-      final alias = manga.path.split("/").last;
+    final chapters = General.getDirSortedItems(
+      mangaDir.listSync().whereType<Directory>().toList(),
+    ).forEach((manga) async {
+      final alias = manga['alias'];
       await runScriptInsertingManga(alias, jsRun);
     });
   }
