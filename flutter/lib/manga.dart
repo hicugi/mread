@@ -200,8 +200,17 @@ class Manga {
     final info = await getMangaInfo(alias);
     if (info == null) return;
 
+    var lastChapter = "null";
+    final chapters = General.getDirSortedItems(
+      (info['mangaDir'] as Directory).listSync().whereType<Directory>().toList(),
+    );
+
+    if (chapters.length > 0) {
+      lastChapter = chapters.last['alias'];
+    }
+
     final content =
-        "{ alias: '$alias', name: '${info['name']}', currentChapter: '${info['currentChapter']}', image: `${info['image']}` }";
+        "{ alias: '$alias', name: '${info['name']}', currentChapter: '${info['currentChapter']}', lastChapter: $lastChapter, image: `${info['image']}` }";
 
     await General.writeFile(cacheFilePath, content);
     jsRun("appInsertManga", content);

@@ -7,11 +7,12 @@ import { savedChapters } from "../../helper/global.js";
 
 const router = useRouter();
 
-const { alias, name, image, currentChapter } = defineProps([
+const { alias, name, image, currentChapter, lastChapter } = defineProps([
   "alias",
   "name",
   "image",
   "currentChapter",
+  "lastChapter",
 ]);
 
 const style = computed(() => ({
@@ -31,7 +32,10 @@ function handleContinue() {
   }));
 
   nextTick(() => {
-    router.push({ name: 'chapter', params: { alias, chapter: currentChapter } });
+    router.push({
+      name: "chapter",
+      params: { alias, chapter: currentChapter },
+    });
   });
 }
 </script>
@@ -42,13 +46,19 @@ function handleContinue() {
       <button
         v-if="savedChapters[alias]"
         class="p-homeCard__continue-link"
+        :class="{
+          'p-homeCard__continue-link_active':
+            savedChapters[alias] != lastChapter,
+        }"
         @click="handleContinue"
       >
         Ch. {{ savedChapters[alias] }}
       </button>
     </div>
 
-    <h3 class="p-homeCard__title"><span>{{ name }}</span></h3>
+    <h3 class="p-homeCard__title">
+      <span>{{ name }}</span>
+    </h3>
 
     <RouterLink
       class="p-homeCard__link"
@@ -77,14 +87,18 @@ function handleContinue() {
   padding: 0 8px;
   border: none;
   border-radius: 4px;
-  background: #9ba8ffcc;
-  color: #001C8E;
+  background: #262626cc;
+  color: #adaaaa;
   font-size: 10px;
   font-weight: 600;
   line-height: 19px;
 }
 .p-homeCard__continue-link {
   position: absolute;
+}
+.p-homeCard__continue-link_active {
+  background: #9ba8ffcc !important;
+  color: #001c8e !important;
 }
 
 .p-homeCard__title {
