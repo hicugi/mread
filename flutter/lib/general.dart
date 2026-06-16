@@ -65,7 +65,9 @@ class General {
     final local = await getLocaleDir();
     final file = File("${local.path}/$path");
 
-    await file.delete();
+    if (file.existsSync()) {
+      await file.delete();
+    }
   }
 
   static List<Map<String, dynamic>> getDirSortedItems(List<FileSystemEntity> dirItems) {

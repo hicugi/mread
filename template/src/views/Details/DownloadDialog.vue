@@ -3,6 +3,7 @@ import { inject, computed, defineEmits, watch, onBeforeUnmount } from "vue";
 import { useRoute } from "vue-router";
 
 import UiButton from "../../components/ui/Button.vue";
+import DownloadDialogCustome from "./DownloadDialogCustome.vue";
 import { getImgUrl, fetchImages } from "../../helper/main.js";
 import { useManga } from "../../helper/useManga.js";
 
@@ -20,10 +21,9 @@ watch(() => active, (newValue) => {
 const className = computed(() => ["p-detailsDownloadDialog", active && "p-detailsDownloadDialog--active"]);
 const chapters = computed(() => chaptersAll.value ?? []);
 const isDonwloading = computed(() => store.getState().isDownloadInProgress);
-
 const $emit = defineEmits(["close"]);
 
-async function handleSelectAll() {
+const download = (filter) => {
   if (isDonwloading.value) return;
 
   store.setState((prev) => ({
@@ -35,10 +35,47 @@ async function handleSelectAll() {
   const { alias, name, image } = mangaInfo;
 
   const payload = [alias, name, getImgUrl(""), image];
-  payload.push(chapters.value.map((c) => `${c.name}=${c.itemsCount}`).join(";"))
 
+  let list = chapters.value.filter((c) => !c.isDownloaded);
+  if (filter) {
+    list = filter(list);
+  }
+
+  payload.push(list.map((c) => `${c.name}=${c.itemsCount}`).join(";"))
   flDownloadChapters.postMessage(payload.join("|"));
 }
+
+function handleSelectAll() {
+  download();
+}
+function handleCustomeSubmit(mode, name) {
+  download((list) => {
+    const res = [];
+    let isBeforeStarted = false;
+
+    main: for (const item of list) {
+      switch(mode) {
+      case "after":
+        res.push(item);
+
+        if (item.name == name) break main;
+        break;
+
+      case "before":
+        if (item.name == name) {
+          isBeforeStarted = true;
+        }
+        if (!isBeforeStarted) break;
+
+        res.push(item);
+        break;
+      }
+    }
+
+    return res;
+  });
+}
+
 function handleClose() {
   $emit("close");
 }
@@ -75,13 +112,7 @@ onBeforeUnmount(() => {
           </UiButton>
         </section>
 
-        <section class="p-detailsDownloadDialog-custome">
-          <h3 class="p-detailsDownloadDialog-custome__title"><span>Custom Selection</span></h3>
-
-          <UiButton size="large">
-            <span>Select Chapters</span>
-          </UiButton>
-        </section>
+        <DownloadDialogCustome :chapters="chapters" :disabled="isDonwloading" @submit="handleCustomeSubmit" />
       </div>
     </div>
   </div>
@@ -202,40 +233,5 @@ onBeforeUnmount(() => {
 
 .p-detailsDownloadDialog-all button {
   gap: 12px;
-}
-
-.p-detailsDownloadDialog-custome {
-  margin-top: 40px;
-  display: grid;
-  grid-template-columns: 1fr;
-}
-
-.p-detailsDownloadDialog-custome__title {
-  --color: #767575;
-
-  position: relative;
-  margin: 0 0 24px;
-  font-size: 16px;
-  line-height: 16px;
-  letter-spacing: 1.2px;
-  color: var(--color);
-  text-align: center;
-}
-.p-detailsDownloadDialog-custome__title::before {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  background: #484847;
-  width: 100%;
-  height: 2px;
-  content: '';
-}
-
-.p-detailsDownloadDialog-custome__title span {
-  position: relative;
-  padding: 0 8px;
-  background: var(--dialog-bg-color);
-  display: inline-block;
 }
 </style>
