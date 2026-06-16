@@ -1,133 +1,43 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-// For downloading files
-import 'package:path_provider/path_provider.dart';
-import 'package:http/http.dart' as http;
-
-// For the File type
-import 'dart:io';
 import 'dart:convert';
-import 'dart:async';
+import 'dart:io';
 
-// Local files
 import './general.dart';
 import './html.dart';
 import './manga.dart';
-
-final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
-final StreamController<NotificationResponse> selectNotificationStream =
-    StreamController<NotificationResponse>.broadcast();
-
-@pragma('vm:entry-point')
-void notificationTapBackground(NotificationResponse notificationResponse) {
-  // ignore: avoid_print
-  print(
-    'notification(${notificationResponse.id}) action tapped: '
-    '${notificationResponse.actionId} with'
-    ' payload: ${notificationResponse.payload}',
-  );
-  if (notificationResponse.input?.isNotEmpty ?? false) {
-    // ignore: avoid_print
-    print(
-      'notification action tapped with input: ${notificationResponse.input}',
-    );
-  }
-}
+import './notifications.dart';
 
 String host = '';
-int notificationId = 0;
-
-const chaptersSyncTimeout = Duration(milliseconds: 300);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  const app = MyApp();
-  runApp(app);
+  General.innerDebug("ParentWidgetState init");
+  MyHtml.init();
+
+  runApp(_WebViewWidget());
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
-
+class _WebViewWidget extends StatefulWidget {
   @override
-  Widget build(BuildContext context) {
-    const home = MyWebView();
-
-    return MaterialApp(
-      title: 'MRead',
-      theme: ThemeData(
-        primarySwatch: Colors.blueGrey,
-      ),
-      home: home,
-    );
-  }
+  _WebViewState createState() => _WebViewState();
 }
 
-class MyWebView extends StatefulWidget {
-  const MyWebView({super.key});
-
-  @override
-  _ParentWidgetState createState() => _ParentWidgetState();
-}
-
-class _ParentWidgetState extends State<MyWebView> {
-  Future content = Future.value();
-
-  @override
-  void initState() {
-    super.initState();
-
-    General.innerDebug("ParentWidgetState init");
-    MyHtml.init();
-    content = MyHtml.getHtml(host);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder(
-        future: content,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.done) {
-            return ChildWidget(htmlContent: snapshot.data);
-          }
-
-          const result =
-              Scaffold(body: Center(child: CircularProgressIndicator()));
-          return result;
-        });
-  }
-}
-
-class ChildWidget extends StatefulWidget {
-  final htmlContent;
-
-  ChildWidget({this.htmlContent});
-
-  @override
-  _MyWebViewState createState() => _MyWebViewState();
-}
-
-class _MyWebViewState extends State<ChildWidget> {
+class _WebViewState extends State<_WebViewWidget> {
   late final WebViewController _controller;
-  bool _isNotificationsWorking = false;
-
-  String htmlContent = "";
+  bool _hasNotificationPermission = false;
 
   @override
   void initState() {
     super.initState();
 
-    // #docregion platform_features
     late final PlatformWebViewControllerCreationParams params;
     params = const PlatformWebViewControllerCreationParams();
 
     final WebViewController controller =
         WebViewController.fromPlatformCreationParams(params);
-    // #enddocregion platform_features
 
     controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -137,17 +47,15 @@ class _MyWebViewState extends State<ChildWidget> {
       ..addJavaScriptChannel(
         'Toaster',
         onMessageReceived: (JavaScriptMessage message) {
-          _barMessage(message.message);
+          _logMessage(message.message);
         },
       )
 
-      // sync manga
       ..addJavaScriptChannel(
         'flIsApp',
         onMessageReceived: (JavaScriptMessage data) {},
       )
 
-      // sync manga
       ..addJavaScriptChannel(
         'flUpdateHost',
         onMessageReceived: (JavaScriptMessage data) async {
@@ -157,7 +65,7 @@ class _MyWebViewState extends State<ChildWidget> {
           }
 
           await MyHtml.setHostFile(host);
-          await syncTemplate();
+          await _syncTemplate();
           _renderHtml(_controller);
         },
       )
@@ -171,13 +79,13 @@ class _MyWebViewState extends State<ChildWidget> {
           await _insertMangaList();
         },
       )
+
       ..addJavaScriptChannel(
         'flFetchSaves',
         onMessageReceived: (JavaScriptMessage data) async {
           _syncLastReadManga();
 
           Directory listDir = await Manga.getMangaDir();
-
           listDir.listSync().forEach((manga) async {
             String alias = manga.path.split("/").last;
             String save = await Manga.getLastReadedChapter(alias);
@@ -196,21 +104,19 @@ class _MyWebViewState extends State<ChildWidget> {
         await Manga.runScriptInsertingManga(alias, _jsRun);
       })
 
-      // select manga
       ..addJavaScriptChannel('flSelectManga',
           onMessageReceived: (JavaScriptMessage data) {
         Manga.syncMangaInfo(data.message, _jsRun);
       })
 
-      // read chapter
       ..addJavaScriptChannel('flSynchChapterSave',
           onMessageReceived: (JavaScriptMessage data) async {
         var [name, chapter] = data.message.split('|');
 
         await Manga.saveLastReadedChapter(name, chapter);
-
         _syncLastReadManga();
       })
+
       ..addJavaScriptChannel('flInsertImgsFromChapter',
           onMessageReceived: (JavaScriptMessage data) async {
         var [name, chapter] = data.message.split('|');
@@ -220,10 +126,11 @@ class _MyWebViewState extends State<ChildWidget> {
       ..addJavaScriptChannel(
         'flDownloadChapters',
         onMessageReceived: (JavaScriptMessage data) async {
-          if (!_isNotificationsWorking) {
-            await _requestNotificationPolicyAccess();
+          if (!_hasNotificationPermission) {
+            await Notifications.requestPermission();
+            _hasNotificationPermission = Notifications.isWorking;
 
-            if (!_isNotificationsWorking) {
+            if (!_hasNotificationPermission) {
               _jsRun("appDownloadComplete", "");
               return;
             }
@@ -238,11 +145,11 @@ class _MyWebViewState extends State<ChildWidget> {
 
           General.innerDebug("FL.flDownloadChapters: starting downloading $alias $name $preUrl");
 
-          String title = "$name";
+          String title = name;
           String description = "Downloading $chaptersLen chapters";
           String descriptionDone = "All $chaptersLen chapters downloaded";
 
-          _sendProgressNotification(title, description, descriptionDone, chaptersLen, () {
+          Notifications.sendProgress(title, description, descriptionDone, chaptersLen, () {
             return downloadedCount;
           }).then((_) {
             Manga.clearDetailsCache(alias);
@@ -263,12 +170,14 @@ class _MyWebViewState extends State<ChildWidget> {
           }
         },
       )
+
       ..addJavaScriptChannel(
         'flDownloadChapter',
         onMessageReceived: (JavaScriptMessage data) async {
-          if (!_isNotificationsWorking) {
-            await _requestNotificationPolicyAccess();
-            if (!_isNotificationsWorking) return;
+          if (!_hasNotificationPermission) {
+            await Notifications.requestPermission();
+            _hasNotificationPermission = Notifications.isWorking;
+            if (!_hasNotificationPermission) return;
           }
 
           var [alias, name, preUrl, image, chapter, imagesCount] = data.message.split("|");
@@ -278,14 +187,12 @@ class _MyWebViewState extends State<ChildWidget> {
             await Manga.downloadMangaInfo(alias, name, preUrl + image);
           }
 
-          Directory mangaDir = await Manga.getMangaDir();
-
           String title = "$name - $chapter";
           String description = "Downloading $imagesLen images";
           String descriptionDone = "All $imagesLen images downloaded";
           int downloadedCount = 0;
 
-          _sendProgressNotification(title, description, descriptionDone, imagesLen, () {
+          Notifications.sendProgress(title, description, descriptionDone, imagesLen, () {
             return downloadedCount;
           }).then((_) {
             _jsRun("appDownloadComplete", "");
@@ -299,36 +206,36 @@ class _MyWebViewState extends State<ChildWidget> {
         },
       )
 
-      // reload
       ..addJavaScriptChannel(
         'flReload',
         onMessageReceived: (JavaScriptMessage data) async {
           _renderHtml(_controller);
         },
       )
+
       ..addJavaScriptChannel(
         'flFullReload',
         onMessageReceived: (JavaScriptMessage data) async {
-          await syncTemplate();
+          await _syncTemplate();
           _renderHtml(_controller);
         },
       )
 
-      // clear cache
       ..addJavaScriptChannel(
         'flRemoveAll',
         onMessageReceived: (JavaScriptMessage data) async {
           Directory parent = await Manga.getMangaDir();
           await parent.delete(recursive: true);
 
-          await syncTemplate();
+          await _syncTemplate();
           _renderHtml(_controller);
         },
       )
+
       ..addJavaScriptChannel(
         'flClearCache',
         onMessageReceived: (JavaScriptMessage data) async {
-          await syncTemplate();
+          await _syncTemplate();
           _renderHtml(_controller);
         },
       )
@@ -343,12 +250,10 @@ class _MyWebViewState extends State<ChildWidget> {
           await _insertMangaList();
         },
       )
+
       ..setNavigationDelegate(
-          NavigationDelegate(onPageFinished: (String url) async {
-            // Web page loaded
-      }));
-    ;
-    // #enddocregion platform_features
+        NavigationDelegate(onPageFinished: (String url) async {}),
+      );
 
     _controller = controller;
 
@@ -356,145 +261,12 @@ class _MyWebViewState extends State<ChildWidget> {
     _renderHtml(_controller);
   }
 
-  Future<void> _setupNotifications() async {
-    const AndroidInitializationSettings initializationSettingsAndroid =
-      AndroidInitializationSettings('@mipmap/app_icon');
-
-    // final List<DarwinNotificationCategory> darwinNotificationCategories =
-    //     <DarwinNotificationCategory>[
-    //       DarwinNotificationCategory(
-    //         darwinNotificationCategoryText,
-    //         actions: <DarwinNotificationAction>[
-    //           DarwinNotificationAction.text(
-    //             'text_1',
-    //             'Action 1',
-    //             buttonTitle: 'Send',
-    //             placeholder: 'Placeholder',
-    //           ),
-    //         ],
-    //       ),
-    //       DarwinNotificationCategory(
-    //         darwinNotificationCategoryPlain,
-    //         actions: <DarwinNotificationAction>[
-    //           DarwinNotificationAction.plain('id_1', 'Action 1'),
-    //           DarwinNotificationAction.plain(
-    //             'id_2',
-    //             'Action 2 (destructive)',
-    //             options: <DarwinNotificationActionOption>{
-    //               DarwinNotificationActionOption.destructive,
-    //             },
-    //           ),
-    //           DarwinNotificationAction.plain(
-    //             navigationActionId,
-    //             'Action 3 (foreground)',
-    //             options: <DarwinNotificationActionOption>{
-    //               DarwinNotificationActionOption.foreground,
-    //             },
-    //           ),
-    //           DarwinNotificationAction.plain(
-    //             'id_4',
-    //             'Action 4 (auth required)',
-    //             options: <DarwinNotificationActionOption>{
-    //               DarwinNotificationActionOption.authenticationRequired,
-    //             },
-    //           ),
-    //         ],
-    //         options: <DarwinNotificationCategoryOption>{
-    //           DarwinNotificationCategoryOption.hiddenPreviewShowTitle,
-    //         },
-    //       ),
-    //     ];
-
-    // final IOSInitializationSettings initializationSettingsIOS =
-    //     IOSInitializationSettings(
-    //       requestAlertPermission: false,
-    //       requestBadgePermission: false,
-    //       requestSoundPermission: false,
-    //       notificationCategories: darwinNotificationCategories,
-    //     );
-
-    final InitializationSettings initializationSettings = InitializationSettings(
-      android: initializationSettingsAndroid,
-      // iOS: initializationSettingsIOS,
-    );
-
-    await flutterLocalNotificationsPlugin.initialize(
-      settings: initializationSettings,
-      onDidReceiveNotificationResponse: selectNotificationStream.add,
-      onDidReceiveBackgroundNotificationResponse: notificationTapBackground,
-    );
-
-    final NotificationAppLaunchDetails? notificationAppLaunchDetails = await flutterLocalNotificationsPlugin.getNotificationAppLaunchDetails();
-    // if (notificationAppLaunchDetails?.didNotificationLaunchApp ?? false) {
-    //   selectedNotificationPayload = notificationAppLaunchDetails!.notificationResponse?.payload;
-    // }
-
-    _isNotificationsWorking = (notificationAppLaunchDetails?.didNotificationLaunchApp ?? false) != false;
-  }
-  Future<bool> _requestNotificationPolicyAccess() async {
-    final AndroidFlutterLocalNotificationsPlugin? androidImplementation =
-        flutterLocalNotificationsPlugin
-            .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin
-            >();
-
-    final bool? grantedNotificationPermission = await androidImplementation
-        ?.requestNotificationsPermission();
-
-    if (grantedNotificationPermission ?? false) {
-      _isNotificationsWorking = true;
-      return true;
-    }
-
-    return false;
+  _logMessage(String msg) {
+    // ignore: avoid_print
+    print(msg);
   }
 
-  Future<void> _sendProgressNotification(String title, String description, String descriptionDone, int total, int Function() getProgress) async {
-    notificationId++;
-    final int progressId = notificationId;
-
-    Future <void> call(title, description) async {
-      await Future<void>.delayed(const Duration(seconds: 1), () async {
-        final AndroidNotificationDetails androidNotificationDetails =
-          AndroidNotificationDetails(
-            title,
-            title,
-            channelDescription: description,
-            channelShowBadge: false,
-            importance: Importance.max,
-            priority: Priority.high,
-            onlyAlertOnce: true,
-            showProgress: true,
-            maxProgress: total,
-            progress: getProgress(),
-          );
-        final NotificationDetails notificationDetails = NotificationDetails(
-          android: androidNotificationDetails,
-        );
-        await flutterLocalNotificationsPlugin.show(
-          id: progressId,
-          title: title,
-          body: description,
-          notificationDetails: notificationDetails,
-          payload: "item x",
-        );
-      });
-    }
-
-    while (getProgress() < total) {
-      await call(title, description);
-    }
-
-    await call(title, descriptionDone);
-  }
-
-  _barMessage(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg)),
-    );
-  }
-
-  Future<void> syncTemplate() async {
+  Future<void> _syncTemplate() async {
     await MyHtml.syncHtmlTemplate();
     host = await MyHtml.getHost();
   }
@@ -503,9 +275,10 @@ class _MyWebViewState extends State<ChildWidget> {
     await Future.delayed(const Duration(seconds: 1));
 
     try {
-      await _setupNotifications();
+      await Notifications.setup();
+      _hasNotificationPermission = Notifications.isWorking;
     } catch (error) {
-      _barMessage("Setup notifications error: $error");
+      _logMessage("Setup notifications error: $error");
     }
 
     String content = await MyHtml.getHtml(host);
@@ -519,6 +292,7 @@ class _MyWebViewState extends State<ChildWidget> {
   Future<void> _insertMangaList() async {
     await Manga.runScriptForMangaList(_jsRun);
   }
+
   Future<void> _syncLastReadManga() async {
     String? alias = await Manga.getLastReadManga();
     if (alias != null) {
@@ -528,16 +302,12 @@ class _MyWebViewState extends State<ChildWidget> {
 
   void _jsRun(String fn, String attrs) {
     String value = "$fn($attrs)";
-
     General.innerDebug("_jsRun: $value");
     _controller.runJavaScript(value);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: WebViewWidget(controller: _controller),
-    );
+    return WebViewWidget(controller: _controller);
   }
 }

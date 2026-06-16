@@ -1,75 +1,68 @@
 import 'package:http/http.dart' as http;
 import 'dart:io';
 import 'dart:async';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import './general.dart';
 
-String hostUrl = 'http://127.0.0.1:8000/';
-var isGetHtmlRunning = false;
+String _hostUrl = 'http://127.0.0.1:8000/';
+Future<void>? _pendingGetHtml;
 
 class MyHtml {
   static Future<void> init() async {
     try {
-      hostUrl = await getHost();
-      General.innerDebug("MyHtml.init initial host $hostUrl from cache");
-    } catch(_) {
-      General.innerDebug("MyHtml.init initial host $hostUrl");
+      _hostUrl = await getHost();
+      General.innerDebug("MyHtml.init initial host $_hostUrl from cache");
+    } catch (_) {
+      General.innerDebug("MyHtml.init initial host $_hostUrl");
     }
   }
 
   static Future<File> getHostFile() async {
     return General.getFile("addr");
   }
+
   static Future<void> setHostFile(String host) async {
     General.innerDebug("[setHostFile] $host");
 
-    File file = await getHostFile();
-    file.writeAsString(host);
+    final file = await getHostFile();
+    await file.writeAsString(host);
 
-    hostUrl = host;
+    _hostUrl = host;
   }
 
   static Future<String> getHost() async {
-    File fileHost = await getHostFile();
-    return fileHost.readAsStringSync();
+    final file = await getHostFile();
+    return await file.readAsString();
   }
 
   static Future<File> getHtmlFile() async {
-    Directory main = await General.getLocaleDir();
+    final main = await General.getLocaleDir();
     return File("${main.path}/index.html");
   }
 
   static Future<String> getHtml(String host) async {
-    File fileHtml = await getHtmlFile();
+    final fileHtml = await getHtmlFile();
 
-    if (isGetHtmlRunning) {
-      while (isGetHtmlRunning) {
-        await Future.delayed(const Duration(seconds: 1));
-      }
-
-      return fileHtml.readAsStringSync();
+    if (_pendingGetHtml != null) {
+      await _pendingGetHtml;
+      return await fileHtml.readAsString();
     }
-
-    isGetHtmlRunning = true;
 
     if (fileHtml.existsSync()) {
       General.innerDebug("HTML template: Reading from cache");
-      isGetHtmlRunning = false;
-
-      return await fileHtml.readAsStringSync();
+      return await fileHtml.readAsString();
     }
 
-    await syncHtmlTemplate();
+    _pendingGetHtml = syncHtmlTemplate();
+    await _pendingGetHtml;
+    _pendingGetHtml = null;
 
-    isGetHtmlRunning = false;
-
-    return fileHtml.readAsStringSync();
+    return await fileHtml.readAsString();
   }
 
   static Future<void> htmlForSettingHost() async {
     try {
-      File file = await getHtmlFile();
+      final file = await getHtmlFile();
 
       await file.writeAsString('''<!DOCTYPE html><html>
         <head>
@@ -104,18 +97,18 @@ class MyHtml {
           </script>
         </body></html>''');
     } catch (error) {
-      General.innerDebug("Couldn't create html for for settingup host");
+      General.innerDebug("Couldn't create html for setting up host");
       General.innerDebug("Error: $error");
     }
   }
 
   static Future<void> syncHtmlTemplate() async {
-    General.innerDebug("[syncHtmlTemplate] getting template from $hostUrl");
-    String url = hostUrl;
-    File htmlFile = await getHtmlFile();
+    General.innerDebug("[syncHtmlTemplate] getting template from $_hostUrl");
+    final url = _hostUrl;
+    final htmlFile = await getHtmlFile();
 
     if (!htmlFile.existsSync()) {
-      General.innerDebug("[syncHtmlTemplate] couldn't download, settingup host form");
+      General.innerDebug("[syncHtmlTemplate] couldn't download, setting up host form");
       await htmlForSettingHost();
       return;
     }
@@ -126,8 +119,8 @@ class MyHtml {
       await htmlFile.writeAsString(response.body);
 
       General.innerDebug("[syncHtmlTemplate] got template ${response.statusCode}");
-    } catch(error) {
-      General.innerDebug("[syncHtmlTemplate] couldn't download, settingup host form");
+    } catch (error) {
+      General.innerDebug("[syncHtmlTemplate] couldn't download, setting up host form");
       await htmlForSettingHost();
     }
   }

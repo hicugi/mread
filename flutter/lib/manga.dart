@@ -1,37 +1,37 @@
 import 'dart:io';
+
 import './general.dart';
 
-const String MANGA_DIR = "manga";
-const String MANGA_INFO = "-meta";
-const String MANGA_COVER = "-cover.jpg";
-const String MANGA_SAVE = "-save";
-const String MANGA_INFO_CACHE = "-cache";
-const String MANGA_DETAILS_CACHE = "-cache-details";
+const String mangaDirName = "manga";
+const String mangaInfoSuffix = "-meta";
+const String mangaCoverSuffix = "-cover.jpg";
+const String mangaSaveSuffix = "-save";
+const String mangaInfoCacheSuffix = "-cache";
+const String mangaDetailsCacheSuffix = "-cache-details";
 
 class Manga {
   static Future<Directory> getMangaDir() async {
-    Directory main = await General.getLocaleDir();
-    var result = Directory("${main.path}/$MANGA_DIR");
+    final main = await General.getLocaleDir();
+    final result = Directory("${main.path}/$mangaDirName");
 
-    var isExist = await result.exists();
-    if (!isExist) {
+    if (!await result.exists()) {
       result.createSync(recursive: true);
     }
 
     return result;
   }
 
-  static Future<dynamic> getMangaInfo(String alias) async {
-    Directory mangaDir = await getMangaDir();
-    Directory manga = Directory("${mangaDir.path}/$alias");
+  static Future<Map<String, dynamic>?> getMangaInfo(String alias) async {
+    final mangaDir = await getMangaDir();
+    final manga = Directory("${mangaDir.path}/$alias");
 
-    if (!manga.existsSync()) return;
+    if (!manga.existsSync()) return null;
 
-    String? name = await General.readFile("manga/$alias/$MANGA_INFO");
-    if (name == null) return;
+    final name = await General.readFile("manga/$alias/$mangaInfoSuffix");
+    if (name == null) return null;
 
-    String image = await General.getImageBase64("${manga.path}/$MANGA_COVER");
-    String currentChapter = await Manga.getLastReadedChapter(alias);
+    final image = await General.getImageBase64("${manga.path}/$mangaCoverSuffix");
+    final currentChapter = await Manga.getLastReadedChapter(alias);
 
     return {
       "mangaDir": manga,
@@ -41,99 +41,107 @@ class Manga {
     };
   }
 
-  static Future<void> syncMangaInfo(String alias, void Function(String, String) jsRun) async {
-    var info = await getMangaInfo(alias);
+  static Future<void> syncMangaInfo(
+    String alias,
+    void Function(String, String) jsRun,
+  ) async {
+    final info = await getMangaInfo(alias);
 
     if (info == null) {
       General.innerDebug("Manga.syncMangaInfo: $alias not found in device");
       return;
     }
 
-    String fnName = "appSyncMangaInfo";
-    String cacheFilePath = "$MANGA_DIR/$alias/$MANGA_DETAILS_CACHE";
+    const fnName = "appSyncMangaInfo";
+    final cacheFilePath = "$mangaDirName/$alias/$mangaDetailsCacheSuffix";
 
-    var cacheContent = await General.readFile(cacheFilePath);
-    if (cacheContent is String) {
+    final cacheContent = await General.readFile(cacheFilePath);
+    if (cacheContent != null) {
       jsRun(fnName, cacheContent);
       return;
     }
 
-    Iterable chapters = General.getDirSortedItems(info['mangaDir'].listSync().whereType<Directory>());
+    final chapters = General.getDirSortedItems(
+      (info['mangaDir'] as Directory).listSync().whereType<Directory>().toList(),
+    );
 
-    List<String> jsData = [];
+    final jsData = <String>[];
 
     for (var i = 0; i < chapters.length; i++) {
-      var chapter = chapters.elementAt(i);
-
-      String chapterName = chapter['alias'];
-      var chapterInfo = await Manga.getChapterDetails(alias, chapterName);
+      final chapter = chapters[i];
+      final chapterName = chapter['alias'] as String;
+      final chapterInfo = await Manga.getChapterDetails(alias, chapterName);
 
       jsData.add("{ name: '$chapterName', itemsCount: ${chapterInfo['count']}, isDownloaded: true }");
     }
 
-    String content = "{ alias: '$alias', name: '" + info['name'] + "', currentChapter: '" + info['currentChapter'] + "', chapters: [ ${jsData.join(',')} ], image: '" + info['image'] + "' }";
+    final content =
+        "{ alias: '$alias', name: '${info['name']}', currentChapter: '${info['currentChapter']}', chapters: [ ${jsData.join(',')} ], image: '${info['image']}' }";
 
-    General.writeFile(cacheFilePath, content);
+    await General.writeFile(cacheFilePath, content);
     jsRun(fnName, content);
   }
+
   static Future<void> clearDetailsCache(String alias) async {
-    String cacheFilePath = "$MANGA_DIR/$alias/$MANGA_DETAILS_CACHE";
-    await General.removeFile(cacheFilePath);
+    await General.removeFile("$mangaDirName/$alias/$mangaDetailsCacheSuffix");
   }
 
   static Future<String?> getLastReadManga() async {
-    Directory mangaDir = await getMangaDir();
-    File saveFile = File("${mangaDir.path}/$MANGA_SAVE");
+    final mangaDir = await getMangaDir();
+    final saveFile = File("${mangaDir.path}/$mangaSaveSuffix");
 
     if (saveFile.existsSync()) {
-      String chapter = await saveFile.readAsString();
-      return chapter;
+      return await saveFile.readAsString();
     }
+
+    return null;
   }
+
   static Future<String> getLastReadedChapter(String alias) async {
-    Directory mangaDir = await getMangaDir();
-    File saveFile = File("${mangaDir.path}/$alias/$MANGA_SAVE");
+    final mangaDir = await getMangaDir();
+    final saveFile = File("${mangaDir.path}/$alias/$mangaSaveSuffix");
 
     if (saveFile.existsSync()) {
-      String chapter = await saveFile.readAsString();
-      return chapter;
+      return await saveFile.readAsString();
     }
 
     return "";
   }
-  static saveLastReadedChapter(String alias, String chapter) async {
-    Directory listDir = await getMangaDir();
-    Directory mangaDir = await Directory("${listDir.path}/$alias");
 
-    if (!mangaDir.existsSync()) {
-      mangaDir.createSync(recursive: true);
+  static Future<void> saveLastReadedChapter(String alias, String chapter) async {
+    final mangaDir = await getMangaDir();
+    final mangaPath = Directory("${mangaDir.path}/$alias");
+
+    if (!mangaPath.existsSync()) {
+      mangaPath.createSync(recursive: true);
     }
 
-    File saveFile = File("${mangaDir.path}/$MANGA_SAVE");
+    final saveFile = File("${mangaPath.path}/$mangaSaveSuffix");
 
     if (!saveFile.existsSync()) {
-      saveFile.create();
+      await saveFile.create();
     }
 
-    saveFile.writeAsStringSync(chapter);
+    await saveFile.writeAsString(chapter);
     General.innerDebug("Last readed chapter saved $chapter");
 
-    File lastReadManga = File("${listDir.path}/$MANGA_SAVE");
-
+    final lastReadManga = File("${mangaDir.path}/$mangaSaveSuffix");
     if (!lastReadManga.existsSync()) {
-      saveFile.create();
+      await lastReadManga.create();
     }
 
-    lastReadManga.writeAsStringSync("$alias");
+    await lastReadManga.writeAsString(alias);
   }
 
-  static Future<Map<String, dynamic>> getChapterDetails(String name, String chapter) async {
-    Directory mangaDir = await getMangaDir();
+  static Future<Map<String, dynamic>> getChapterDetails(
+    String name,
+    String chapter,
+  ) async {
+    final mangaDir = await getMangaDir();
+    final path = "${mangaDir.path}/$name/$chapter";
+    final chapterDir = Directory(path);
 
-    var path = "${mangaDir.path}/$name/$chapter";
-    Directory chapterDir = Directory(path);
-
-    var count = chapterDir.listSync().length;
+    final count = chapterDir.listSync().length;
 
     return {
       'path': path,
@@ -141,80 +149,101 @@ class Manga {
     };
   }
 
-  static downloadMangaInfo(String alias, String name, String url) async {
-      Directory mangaDir = await getMangaDir();
+  static Future<void> downloadMangaInfo(
+    String alias,
+    String name,
+    String url,
+  ) async {
+    final mangaDir = await getMangaDir();
 
-      General.innerDebug("$alias $name $url ${mangaDir.path}");
+    General.innerDebug("$alias $name $url ${mangaDir.path}");
 
-      Directory manga = Directory("${mangaDir.path}/$alias");
-      if (!manga.existsSync()) {
-        manga.createSync(recursive: true);
-      }
+    final manga = Directory("${mangaDir.path}/$alias");
+    if (!manga.existsSync()) {
+      manga.createSync(recursive: true);
+    }
 
-      File nameFile = File("${manga.path}/$MANGA_INFO");
-      nameFile.writeAsStringSync(name);
+    final nameFile = File("${manga.path}/$mangaInfoSuffix");
+    await nameFile.writeAsString(name);
 
-      File imageFile = File("${manga.path}/$MANGA_COVER");
-      if (!imageFile.existsSync()) {
-        await General.downloadImage(url, "${manga.path}/$MANGA_COVER");
-      }
+    final imageFile = File("${manga.path}/$mangaCoverSuffix");
+    if (!imageFile.existsSync()) {
+      await General.downloadImage(url, "${manga.path}/$mangaCoverSuffix");
+    }
   }
 
-  static runScriptForMangaList(void Function(String, String) jsRun) async {
-      Directory mangaDir = await getMangaDir();
+  static Future<void> runScriptForMangaList(
+    void Function(String, String) jsRun,
+  ) async {
+    final mangaDir = await getMangaDir();
 
-      jsRun("appClearMangaList", "");
+    jsRun("appClearMangaList", "");
 
-      String? lastReadManga = await getLastReadManga();
-
-      mangaDir.listSync().forEach((manga) async {
-        String alias = manga.path.split("/").last;
-        runScriptInsertingManga(alias, jsRun);
-      });
-  }
-  static runScriptInsertingManga(String alias, void Function(String, String) jsRun) async {
-      String cacheFilePath = "$MANGA_DIR/$alias/$MANGA_INFO_CACHE";
-
-      var cacheContent = await General.readFile(cacheFilePath);
-      if (cacheContent is String) {
-        jsRun("appInsertManga", cacheContent);
-        return;
-      }
-
-      var info = await getMangaInfo(alias);
-
-      if (info == null) return;
-
-      String content = "{ alias: '$alias', name: '" + info['name'] + "', currentChapter: '" + info['currentChapter'] + "', image: `" + info['image'] + "` }";
-
-      General.writeFile(cacheFilePath, content);
-      jsRun("appInsertManga", content);
+    mangaDir.listSync().forEach((manga) async {
+      final alias = manga.path.split("/").last;
+      await runScriptInsertingManga(alias, jsRun);
+    });
   }
 
-  static insertChapter(String alias, String chapter, String url, int imagesCount, [callback]) async {
-      Directory dir = await General.createDir("$MANGA_DIR/$alias/$chapter");
+  static Future<void> runScriptInsertingManga(
+    String alias,
+    void Function(String, String) jsRun,
+  ) async {
+    final cacheFilePath = "$mangaDirName/$alias/$mangaInfoCacheSuffix";
 
-      for (var i=0; i < imagesCount; i++) {
-        int idx = i + 1;
-        await General.downloadImage("${url}manga/$alias/$chapter/$i", "${dir.path}/$idx");
+    final cacheContent = await General.readFile(cacheFilePath);
+    if (cacheContent != null) {
+      jsRun("appInsertManga", cacheContent);
+      return;
+    }
 
-        if (callback is Function) callback();
-      }
+    final info = await getMangaInfo(alias);
+    if (info == null) return;
+
+    final content =
+        "{ alias: '$alias', name: '${info['name']}', currentChapter: '${info['currentChapter']}', image: `${info['image']}` }";
+
+    await General.writeFile(cacheFilePath, content);
+    jsRun("appInsertManga", content);
   }
 
-  static runScriptForInsertingImgs(String alias, String chapter, callback) async {
-    Directory mangaDir = await Manga.getMangaDir();
-    Directory chapterDir = Directory("${mangaDir.path}/$alias/$chapter");
+  static Future<void> insertChapter(
+    String alias,
+    String chapter,
+    String url,
+    int imagesCount, [
+    void Function()? callback,
+  ]) async {
+    final dir = await General.createDir("$mangaDirName/$alias/$chapter");
 
-    Iterable items = General.getDirSortedItems(chapterDir
-        .listSync()
-        .where((element) => element.path.split('/').last != 'done'));
+    for (var i = 0; i < imagesCount; i++) {
+      final idx = i + 1;
+      await General.downloadImage("${url}manga/$alias/$chapter/$i", "${dir.path}/$idx");
+
+      callback?.call();
+    }
+  }
+
+  static Future<void> runScriptForInsertingImgs(
+    String alias,
+    String chapter,
+    void Function(String) callback,
+  ) async {
+    final mangaDir = await Manga.getMangaDir();
+    final chapterDir = Directory("${mangaDir.path}/$alias/$chapter");
+
+    final items = General.getDirSortedItems(
+      chapterDir
+          .listSync()
+          .where((e) => e.path.split('/').last != 'done')
+          .toList(),
+    );
 
     for (var i = 0; i < items.length; i++) {
-      var item = items.elementAt(i);
-      var image = item['dir'];
+      final item = items[i];
+      final image = item['dir'] as FileSystemEntity;
 
-      String imageBase64 = await General.getImageBase64(image.path);
+      final imageBase64 = await General.getImageBase64(image.path);
 
       callback("appInsertImage('$alias', '$chapter', '$imageBase64')");
     }
