@@ -1,5 +1,3 @@
-import path from "path";
-import fs from "fs";
 import { firefox } from "playwright";  // Or 'chromium' or 'firefox'.
 
 const wait = (timeout) => new Promise((ok) => setTimeout(ok, timeout));
@@ -31,6 +29,11 @@ export const openPage = async (url, evaluateProps, options = {}) => {
 
   let result = await page.evaluate(...evaluateProps);
 
+  for (let i=0; i < 30 && options.waitForAppear && !result.length; i++) {
+    await wait(1000);
+    result = await page.evaluate(...evaluateProps);
+  }
+
   if (options.nextPageClick !== undefined) {
     result = new Set(result);
 
@@ -60,11 +63,18 @@ export const openPage = async (url, evaluateProps, options = {}) => {
 
   result = result.map((s) => s.trim()).map(encodeURI);
 
+  const isShouldBeClosed = process.env.CLOSE != "false";
+
   if (options.close !== undefined) {
-    options.close().then(() => browser.close());
+    if (isShouldBeClosed) {
+      options.close().then(() => browser.close());
+    }
+
     return result;
   }
 
-  await browser.close();
+  if (isShouldBeClosed) {
+    await browser.close();
+  }
   return result;
 };
