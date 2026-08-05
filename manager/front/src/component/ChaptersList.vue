@@ -59,10 +59,10 @@ async function downloadChapter(item) {
           break;
 
         case "error":
-          close();
+          //close();
           resolved();
 
-          currentStatus.value = `ERROR: ${data.error}`;
+          currentStatus.value = `ERROR: ${data?.data?.message ?? JSON.stringify(data?.data ?? data)}`;
           break;
 
         default:
@@ -77,7 +77,6 @@ async function downloadChapter(item) {
           currentStatus.value = `Downloading: ${label} - ${message}`;
           return;
       }
-
     });
   });
 }

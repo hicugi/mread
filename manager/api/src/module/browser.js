@@ -29,22 +29,37 @@ export const openPage = async (url, evaluateProps, options = {}) => {
 
   let result = await page.evaluate(...evaluateProps);
 
-  for (let i=0; i < 30 && options.waitForAppear && !result.length; i++) {
+  for (let i=0; options.waitForAppear && !result.length; i++) {
     await wait(1000);
-    result = await page.evaluate(...evaluateProps);
+    result = await page.evaluate(...evaluateProps).catch(() => []);
+
+    options.update(`trying to evaluate after ${i}`, result);
   }
 
-  if (options.nextPageClick !== undefined) {
+  options.update("out of loop?");
+
+  if (options.nextPageCheck !== undefined) {
+    options.update("getting pages");
     result = new Set(result);
 
     while (true) {
-      const nextPageInfo = await page.evaluate(options.nextPageCheck).catch(() => null);
-      if (nextPageInfo === null) continue;
+      const { current, total } = await (async () => {
+        while (1) {
+          const r = await page.evaluate(options.nextPageCheck).catch((err) => {
+            options.update("error", { message: err?.message ?? err });
+            return null;
+          });
 
-      const { current, total } = nextPageInfo;
-      if (options.update !== undefined) {
-        options.update("checking next page", { current, total });
-      }
+          if (r !== null) {
+            return r;
+          }
+
+          await wait(3000);
+        }
+      })();
+
+      options.resetReloadTimer();
+      options.update("checking next page", { current, total });
 
       if (current === total) break;
 

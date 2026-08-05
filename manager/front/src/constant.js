@@ -37,6 +37,9 @@ export const api = {
       const data = JSON.parse(event.data);
       callback(data);
     };
+    events.onerror = () => {
+      events.close();
+    };
 
     return () => {
       events.close();

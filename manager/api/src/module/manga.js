@@ -1,9 +1,7 @@
 import path from "path";
 import fs from "fs/promises";
-import fsMain from "fs";
-import https from "https";
 
-import { MANGA_DIR, MANGA_META_FILENAME, MANGA_COOVER, domain } from "../config.js";
+import { MANGA_DIR, MANGA_META_FILENAME, domain } from "../config.js";
 import metaConverter from "../helper/metaConverter.js";
 import { getMangaImage } from "../helper/manga.js";
 import { openPage } from "../module/browser.js";
@@ -37,6 +35,8 @@ export const getImages = async (dir, link, update) => {
   let imagesList = [];
   const imagesResponse = {};
   let isFinished = false;
+  let reloadTimer = Date.now();
+  let isLastPage = images.nextPageCheck == undefined;
 
   update("started");
 
@@ -82,18 +82,26 @@ export const getImages = async (dir, link, update) => {
         total: imagesList.length,
       });
 
-      isFinished = current === imagesList.length;
+      isFinished = isLastPage && current === imagesList.length;
     },
 
     update,
+    resetReloadTimer: () => {
+      reloadTimer = Date.now();
+    },
+
     close: () => waitFor(() => isFinished),
   };
 
   imagesList = await (async () => {
-    const querySelector = images;
+    if (images.waitForAppear) {
+      Object.assign(options, { waitForAppear: true });
+    }
 
-    if (images.nextPageClick) {
-      Object.assign(options, images);
+    if (images.nextPageCheck) {
+      Object.assign(options, {
+        nextPageCheck: images.nextPageCheck,
+      });
     }
 
     const selector = (sel) => Array.from(document.querySelectorAll(sel?.selector ?? sel), (elm) => {
@@ -112,7 +120,15 @@ export const getImages = async (dir, link, update) => {
       return elm.getAttribute("src");
     });
 
-    const res = await openPage(link, [selector, querySelector], options);
+    const sel = images.selector ?? images;
+    const res = await openPage(link, [selector, sel], options).catch((err) => {
+      update("error", { message: err.message });
+      return [];
+    });
+    isLastPage = true;
+
+    update("recieved dom images", res);
+
     return res.map(formatImgLink);
   })();
 
@@ -144,19 +160,19 @@ export const getImages = async (dir, link, update) => {
   }, 2000);
 
   // reload page after 1 min
-  const interval2 = setInterval(async () => {
+  const reloadInterval = setInterval(async () => {
     if (isFinished) {
-      clearInterval(interval2);
+      clearInterval(reloadInterval);
       return;
     }
 
-    try {
-      const { page } = options;
-      await page.reload();
-    } catch {
-      clearInterval(interval2);
+    if ((reloadTimer + 60 * 1000) > Date.now()) {
+      return;
     }
-  }, 60 * 1000);
+
+    const { page } = options;
+    await page.reload();
+  }, 300);
 
   await waitFor(() => {
     let count = 0;
