@@ -13,14 +13,17 @@ export async function getMangaList(req, res) {
 
   for (const dir of dirs) {
     const metaFile = path.join(MANGA_DIR, dir, MANGA_META_FILENAME);
-    const body = String(await fs.readFile(metaFile));
-    const { name } = metaConverter.decode(body);
+    try {
+      const metaResponse = await fs.readFile(metaFile);
+      const body = String();
+      const { name } = metaConverter.decode(body);
 
-    list.push({
-      name,
-      alias: dir,
-      image: getMangaImage(req, dir),
-    });
+      list.push({
+        name,
+        alias: dir,
+        image: getMangaImage(req, dir),
+      });
+    } catch {}
   }
 
   res.send({ items: list });

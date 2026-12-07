@@ -36,7 +36,9 @@ export const openPage = async (url, evaluateProps, options = {}) => {
     options.update(`trying to evaluate after ${i}`, result);
   }
 
-  options.update("out of loop?");
+  if (options.update !== undefined) {
+    options.update("out of loop?");
+  }
 
   if (options.nextPageCheck !== undefined) {
     options.update("getting pages");
