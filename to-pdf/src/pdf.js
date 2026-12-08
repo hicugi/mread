@@ -53,11 +53,12 @@ async function transcode(buffer) {
  * and the image fills the page edge to edge.
  *
  * @param {{file: string, chapter: string, name: string}[]} pages ascending order
- * @param {{onProgress?: Function, toc?: boolean, bookTitle?: string}} [options]
+ * @param {{onProgress?: Function, toc?: boolean, bookTitle?: string, cover?: string}} [options]
  *   toc: prepend a clickable "Introduction" chapter listing (default true)
- * @returns {Promise<{bytes: Uint8Array, added: number, skipped: {file: string, reason: string}[], repaired: {file: string, error: string}[], tocPages: number}>}
+ *   cover: image file to embed as the first page, before the chapters
+ * @returns {Promise<{bytes: Uint8Array, added: number, skipped: {file: string, reason: string}[], repaired: {file: string, error: string}[], tocPages: number, hasCover: boolean}>}
  */
-export async function buildPdf(pages, { onProgress, toc = true, bookTitle } = {}) {
+export async function buildPdf(pages, { onProgress, toc = true, bookTitle, cover } = {}) {
   const doc = await PDFDocument.create();
   const skipped = [];
   const repaired = [];
@@ -65,44 +66,60 @@ export async function buildPdf(pages, { onProgress, toc = true, bookTitle } = {}
   let lastChapter = null;
   let added = 0;
 
+  // Cover first, but not registered as a chapter — the contents pages still
+  // list only the real chapters. If it fails to embed, it is simply skipped.
+  const hasCover = Boolean(cover) && Boolean(await addImagePage(doc, cover, skipped, repaired));
+  if (hasCover) added += 1;
+
   for (let i = 0; i < pages.length; i += 1) {
     const page = pages[i];
     onProgress?.(i, pages.length, page);
 
-    let kind;
-    let buffer;
-    try {
-      buffer = fs.readFileSync(page.file);
-      kind = detectImage(buffer);
-      if (needsDecode.has(kind)) {
-        const transcoded = await transcode(buffer);
-        if (transcoded.error) {
-          skipped.push({ file: page.file, reason: `${kind.toUpperCase()} ${transcoded.error}` });
-          continue;
-        }
-        ({ buffer, kind } = transcoded);
-      }
-      if (!canEmbed(kind)) {
-        skipped.push({ file: page.file, reason: kind ? `${kind.toUpperCase()} cannot be embedded` : 'not a recognized image' });
-        continue;
-      }
-      const image = await embeddableImage(doc, buffer, kind, page, skipped, repaired);
-      if (!image) continue;
-      const pdfPage = doc.addPage([image.width, image.height]);
-      pdfPage.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-      if (page.chapter !== lastChapter) {
-        chapters.push({ title: page.chapter, startIndex: added, page: pdfPage });
-        lastChapter = page.chapter;
-      }
-      added += 1;
-    } catch (err) {
-      skipped.push({ file: page.file, reason: err.message });
+    const pdfPage = await addImagePage(doc, page.file, skipped, repaired);
+    if (!pdfPage) continue;
+    if (page.chapter !== lastChapter) {
+      chapters.push({ title: page.chapter, startIndex: added, page: pdfPage });
+      lastChapter = page.chapter;
     }
+    added += 1;
   }
 
   onProgress?.(pages.length, pages.length, pages[pages.length - 1] ?? null);
-  const tocPages = toc ? await prependContents(doc, chapters, bookTitle) : 0;
-  return { bytes: await doc.save({ useObjectStreams: true }), added, skipped, repaired, tocPages };
+  const tocPages = toc ? await prependContents(doc, chapters, bookTitle, hasCover ? 1 : 0) : 0;
+  return { bytes: await doc.save({ useObjectStreams: true }), added, skipped, repaired, tocPages, hasCover };
+}
+
+/**
+ * Read one image file, transcode it when pdf-lib cannot embed the format, and
+ * add it as a full-bleed page sized to its pixels. Returns the created PDFPage,
+ * or null if the file could not be embedded (reason recorded in skipped).
+ */
+async function addImagePage(doc, file, skipped, repaired) {
+  const page = { file };
+  try {
+    let buffer = fs.readFileSync(file);
+    let kind = detectImage(buffer);
+    if (needsDecode.has(kind)) {
+      const transcoded = await transcode(buffer);
+      if (transcoded.error) {
+        skipped.push({ file, reason: `${kind.toUpperCase()} ${transcoded.error}` });
+        return null;
+      }
+      ({ buffer, kind } = transcoded);
+    }
+    if (!canEmbed(kind)) {
+      skipped.push({ file, reason: kind ? `${kind.toUpperCase()} cannot be embedded` : 'not a recognized image' });
+      return null;
+    }
+    const image = await embeddableImage(doc, buffer, kind, page, skipped, repaired);
+    if (!image) return null;
+    const pdfPage = doc.addPage([image.width, image.height]);
+    pdfPage.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
+    return pdfPage;
+  } catch (err) {
+    skipped.push({ file, reason: err.message });
+    return null;
+  }
 }
 
 /** Embed the page image; on a pdf-lib parse failure, retry through sharp —

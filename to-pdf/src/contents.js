@@ -40,9 +40,11 @@ function rowBudget() {
  * @param chapters [{ title, startIndex, page }] one per chapter that has pages;
  *               startIndex is the 0-based index of its first page among image pages
  * @param bookTitle subtitle line under the heading (e.g. the .meta name)
+ * @param insertAt page-tree index the contents block lands at after reordering
+ *               (1 to keep a cover page ahead of the contents; default 0)
  * @returns number of contents pages inserted
  */
-export async function prependContents(doc, chapters, bookTitle) {
+export async function prependContents(doc, chapters, bookTitle, insertAt = 0) {
   if (!chapters.length) return 0;
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -82,7 +84,7 @@ export async function prependContents(doc, chapters, bookTitle) {
     }
   });
 
-  moveToFront(doc, K);
+  moveToFront(doc, K, insertAt);
   return K;
 }
 
@@ -118,13 +120,14 @@ function annotsArray(doc, page) {
   return annots;
 }
 
-/** Reorder the page tree so the K pages created last become the first K. */
-function moveToFront(doc, K) {
+/** Reorder the page tree so the K pages created last become the K pages
+ *  starting at position `at` (0 by default; 1 to keep a cover ahead). */
+function moveToFront(doc, K, at = 0) {
   const pagesDict = doc.catalog.lookup(PDFName.of('Pages'), PDFDict);
   const kids = pagesDict.lookup(PDFName.of('Kids'), PDFArray);
   const split = kids.size() - K;
   const moved = [];
   for (let i = 0; i < K; i += 1) moved.push(kids.get(split + i));
   for (let i = 0; i < K; i += 1) kids.remove(split);
-  for (let i = 0; i < K; i += 1) kids.insert(i, moved[i]);
+  for (let i = 0; i < K; i += 1) kids.insert(at + i, moved[i]);
 }

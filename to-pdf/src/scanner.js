@@ -68,6 +68,31 @@ export function listLibraries(inputDir) {
   });
 }
 
+/**
+ * Cover image stored at the library folder root. The download step saves it as
+ * a hidden dotfile (e.g. .cover.jpg) alongside .meta and .chapters. Prefers
+ * .cover.jpg, then any other .cover.<ext>, then a non-hidden cover.<ext>.
+ * Returns its path, or null when the library has no cover.
+ */
+export function findCover(libDir) {
+  let files;
+  try {
+    files = fs
+      .readdirSync(libDir, { withFileTypes: true })
+      .filter((e) => e.isFile())
+      .map((e) => e.name);
+  } catch {
+    return null;
+  }
+  const pick = (re) => files.find((n) => re.test(n));
+  const name =
+    pick(/^\.cover\.jpe?g$/i) ??
+    pick(/^\.cover\./i) ??
+    pick(/^cover\.jpe?g$/i) ??
+    pick(/^cover\.(png|webp|gif)$/i);
+  return name ? path.join(libDir, name) : null;
+}
+
 /** Image-candidate file names inside a chapter folder, ascending. Dotfiles
  *  such as .done are skipped, as are nested directories. */
 export function listPages(libDir, chapter) {

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { listLibraries, listPages } from './scanner.js';
+import { listLibraries, listPages, findCover } from './scanner.js';
 import { buildPdf } from './pdf.js';
 
 const INPUT_FOLDER = path.resolve('../input');
@@ -155,24 +155,28 @@ async function main() {
   }
   if (pages.length === 0) die(`no page files found inside ${library.dir}/*/`);
 
+  const cover = findCover(library.dir);
+
   const outputDir = path.resolve(opts.output);
   fs.mkdirSync(outputDir, { recursive: true });
   const outFile = path.join(outputDir, `${library.name.replace(/[/\\:*?"<>|]/g, '-')}.pdf`);
 
-  console.log(`\n${library.title}: ${library.chapters.length} chapters, ${pages.length} image files`);
+  console.log(`\n${library.title}: ${library.chapters.length} chapters, ${pages.length} image files${cover ? ' + cover' : ''}`);
   console.log(`→ ${outFile}`);
 
   const startedAt = Date.now();
-  const { bytes, added, skipped, repaired, tocPages } = await buildPdf(pages, {
+  const { bytes, added, skipped, repaired, tocPages, hasCover } = await buildPdf(pages, {
     onProgress: makeProgressRenderer(pages.length, library.chapters.length),
     toc: opts.toc,
     bookTitle: library.title,
+    cover,
   });
   fs.writeFileSync(outFile, bytes);
 
   const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+  const coverNote = hasCover ? ' + cover' : '';
   const tocNote = tocPages ? ` + ${tocPages} clickable contents page${tocPages === 1 ? '' : 's'}` : '';
-  console.log(`done: ${added} pages${tocNote} → ${path.basename(outFile)} (${formatSize(bytes.length)}, ${seconds}s)`);
+  console.log(`done: ${added - (hasCover ? 1 : 0)} pages${coverNote}${tocNote} → ${path.basename(outFile)} (${formatSize(bytes.length)}, ${seconds}s)`);
   for (const chapter of emptyChapters) console.warn(`  warning: chapter "${chapter}" is empty, skipped`);
   for (const r of repaired) console.warn(`  warning: repaired ${path.relative(inputDir, r.file)}: ${r.error} — re-encoded via sharp`);
   for (const s of skipped) console.warn(`  warning: skipped ${path.relative(inputDir, s.file)}: ${s.reason}`);
