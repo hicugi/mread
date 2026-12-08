@@ -11,6 +11,14 @@ The goal is simple: once you’ve added the manga you like, you can continue rea
 
 ## Sections
 
+### Manga to PDF document
+
+Embed all images into single [manga name].pdf file, so eBook readers can open it and read.
+
+<img src="media/pdf-demo.jpg" width="600px" />
+
+[![Demo](media/pdf-demo.gif)](media/pdf-demo.mp4)
+
 ### Manager
 
 A server-side component responsible for managing manga sources. It allows adding new manga via links and metadata, automatically checking for available chapters, and downloading them in bulk.

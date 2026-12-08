@@ -107,6 +107,20 @@ async function selectFromMenu(libraries, inputDir) {
 
 const formatSize = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 
+const WRITE_CHUNK = 64 * 1024 * 1024; // 64 MiB
+function writeFileChunked(file, data) {
+  const fd = fs.openSync(file, 'w');
+  try {
+    for (let offset = 0; offset < data.length; offset += WRITE_CHUNK) {
+      const view = data.subarray(offset, Math.min(offset + WRITE_CHUNK, data.length));
+      let written = 0;
+      while (written < view.length) written += fs.writeSync(fd, view, written, view.length - written, offset + written);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function makeProgressRenderer(totalPages, totalChapters) {
   if (!process.stdout.isTTY) return undefined;
   let lastDraw = 0;
@@ -171,7 +185,7 @@ async function main() {
     bookTitle: library.title,
     cover,
   });
-  fs.writeFileSync(outFile, bytes);
+  writeFileChunked(outFile, bytes);
 
   const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
   const coverNote = hasCover ? ' + cover' : '';
