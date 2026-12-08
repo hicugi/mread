@@ -12,8 +12,10 @@ export const getList = async (_, res) => {
   for (const item of list) {
     if (item[0] == ".") continue;
 
-    const info = await getMangaInfo(item);
-    result.push(info);
+    try {
+      const info = await getMangaInfo(item);
+      result.push(info);
+    } catch {}
   }
 
   for (const item of result) {
